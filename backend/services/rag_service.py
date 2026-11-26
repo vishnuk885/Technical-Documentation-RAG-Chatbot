@@ -334,9 +334,16 @@ class RAGService:
             doc = documents.get(doc_id)
             doc_name = doc.title if doc else f"Document {doc_id}"
             page = hit.get('page')
-            source = f'[{doc_name}, page {page}]\n{text}'
-            if total_len + len(source) > max_context_chars:
-                continue
+            source_prefix = f'[{doc_name}, page {page}]\n'
+            remaining_chars = max_context_chars - total_len - len(source_prefix)
+            if remaining_chars <= 0:
+                break
+            # Keep a useful excerpt when a retrieved chunk is larger than the
+            # prompt budget. Dropping the entire chunk made one-page documents
+            # with a long chunk look as if PDF extraction had failed.
+            if len(text) > remaining_chars:
+                text = text[:remaining_chars].rsplit(' ', 1)[0] or text[:remaining_chars]
+            source = f'{source_prefix}{text}'
             snippets.append(source)
             total_len += len(source)
             citation_key = (doc_id, page)
