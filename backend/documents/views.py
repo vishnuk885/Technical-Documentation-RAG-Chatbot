@@ -11,10 +11,6 @@ from django.db import transaction
 from django.utils import timezone
 
 from .models import Document
-from services.pdf_service import PDFService
-from services.chunking_service import ChunkingService
-from services.embedding_service import EmbeddingService
-from services.vector_service import VectorService
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_SIZE = int(os.getenv('MAX_UPLOAD_SIZE', str(20 * 1024 * 1024)))
@@ -75,6 +71,12 @@ def document_upload(request):
 
     vector_store = None
     try:
+        # Document processing dependencies are needed only for an upload, not
+        # for Django's URL import or authentication requests.
+        from services.pdf_service import PDFService
+        from services.chunking_service import ChunkingService
+        from services.vector_service import VectorService
+
         # PDF extraction
         pdf_service = PDFService()
         pages = pdf_service.extract_pages(absolute_path)
@@ -93,6 +95,11 @@ def document_upload(request):
             raise ValueError('No readable text was found in the PDF.')
 
         # Embedding and vector store
+        # Import the ML stack only when indexing a document. Importing it while
+        # Django loads the URL configuration can exhaust small production
+        # instances before lightweight endpoints (auth, health) can run.
+        from services.embedding_service import EmbeddingService
+
         embedder = EmbeddingService()
         embeddings = embedder.embed_documents([chunk['text'] for chunk in chunks])
         if len(embeddings) != len(chunks):
@@ -195,6 +202,8 @@ def document_delete(request, pk):
         return HttpResponseNotFound('Document not found')
     # Delete vectors
     try:
+        from services.vector_service import VectorService
+
         vector_store = VectorService()
         vector_store.delete_document_vectors(doc.id)
     except Exception:

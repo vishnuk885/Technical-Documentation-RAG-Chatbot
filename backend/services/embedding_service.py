@@ -1,7 +1,6 @@
 import os
 from typing import List
 import numpy as np
-import sentence_transformers
 from sklearn.preprocessing import normalize
 
 class EmbeddingService:
@@ -18,6 +17,12 @@ class EmbeddingService:
 
     def _load_model(self) -> None:
         try:
+            # sentence-transformers imports PyTorch and Transformers, which is
+            # expensive. Defer it until embedding is actually requested so
+            # authentication and other lightweight API routes can start on
+            # memory-constrained hosts.
+            import sentence_transformers
+
             model = sentence_transformers.SentenceTransformer(self.model_name)
         except Exception as exc:
             raise RuntimeError(
