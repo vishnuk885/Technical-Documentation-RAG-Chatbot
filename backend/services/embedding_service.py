@@ -1,19 +1,27 @@
 import os
+import hashlib
+import math
+import re
 from typing import List
-import numpy as np
-from sklearn.preprocessing import normalize
 
 class EmbeddingService:
-    """Lazy‑loading wrapper around a Sentence‑Transformer model.
+    """Use lightweight feature hashing in production and BGE locally by default.
 
-    The BGE small model ``BAAI/bge-small-en-v1.5`` is used for both document and query embeddings.
-    The model is loaded on first use so that Django start‑up does not require network access.
+    Set ``EMBEDDING_BACKEND=sentence-transformers`` to opt into BGE embeddings
+    in production when the host has enough memory for PyTorch and SciPy.
     """
 
     _model = None
 
     def __init__(self):
         self.model_name = os.getenv('EMBEDDING_MODEL', 'BAAI/bge-small-en-v1.5')
+        self.backend = os.getenv(
+            'EMBEDDING_BACKEND',
+            'hash'
+            if os.getenv('RENDER') or os.getenv('DJANGO_DEBUG', 'True').lower() == 'false'
+            else 'sentence-transformers',
+        ).strip().lower()
+        self.hash_dimensions = max(128, int(os.getenv('HASH_EMBEDDING_DIMENSIONS', '384')))
 
     def _load_model(self) -> None:
         try:
@@ -39,16 +47,47 @@ class EmbeddingService:
             self._load_model()
         return self.__class__._model
 
-    def _embed(self, texts: List[str]) -> np.ndarray:
-        """Encode a list of texts and return a 2‑D NumPy array (n_samples, dim)."""
+    def _hash_embed(self, texts: List[str]) -> List[List[float]]:
+        """Create normalized feature-hash vectors without loading ML libraries.
+
+        This keeps cloud ingestion usable on memory-constrained hosts. Local
+        installs can keep using Sentence-Transformers for semantic embeddings.
+        """
+        vectors = []
+        for text in texts:
+            vector = [0.0] * self.hash_dimensions
+            words = re.findall(r"[a-z0-9]+", text.lower())
+            features = [(f'w:{word}', 1.0) for word in words]
+            features.extend((f'b:{left}_{right}', 0.7) for left, right in zip(words, words[1:]))
+            for word in words:
+                if len(word) >= 4:
+                    padded = f'^{word}$'
+                    features.extend((f'c:{padded[i:i + 3]}', 0.15) for i in range(len(padded) - 2))
+            for feature, weight in features:
+                digest = hashlib.blake2b(feature.encode('utf-8'), digest_size=8).digest()
+                value = int.from_bytes(digest, 'little')
+                vector[value % self.hash_dimensions] += weight if value & (1 << 63) else -weight
+            norm = math.sqrt(sum(value * value for value in vector))
+            if norm:
+                vector = [value / norm for value in vector]
+            vectors.append(vector)
+        return vectors
+
+    def _embed(self, texts: List[str]) -> List[List[float]]:
+        """Encode texts using the configured backend and return dense vectors."""
         if not texts:
             raise ValueError('No texts provided for embedding')
+        if self.backend in {'hash', 'lightweight', 'feature-hash'}:
+            return self._hash_embed(texts)
         try:
             embeddings = self.model.encode(texts, normalize_embeddings=False, batch_size=32, show_progress_bar=False)
         except TypeError:
             embeddings = self.model.encode(texts)
         except Exception as exc:
             raise RuntimeError(f'Embedding failed: {exc}')
+        import numpy as np
+        from sklearn.preprocessing import normalize
+
         embeddings = np.array(embeddings, dtype=np.float32)
         if embeddings.ndim == 1:
             embeddings = embeddings.reshape(1, -1)
@@ -61,7 +100,7 @@ class EmbeddingService:
             raise RuntimeError('Embedding model returned an empty vector')
         return normalized
 
-    def embed_documents(self, texts: List[str]) -> np.ndarray:
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
         """Convenience wrapper for document chunks.
         Returns a (len(texts), dim) array of normalized embeddings.
         """

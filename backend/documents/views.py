@@ -41,7 +41,7 @@ def document_upload(request):
         file_hash.update(chunk)
     file_hash = file_hash.hexdigest()
     duplicate = Document.objects.filter(owner=request.user, file_hash=file_hash).first()
-    if duplicate:
+    if duplicate and duplicate.status == 'ready':
         return JsonResponse({
             'success': False,
             'duplicate': True,
@@ -57,17 +57,37 @@ def document_upload(request):
     full_path = default_storage.save(stored_path, uploaded_file)
     absolute_path = default_storage.path(full_path)
 
-    # Create Document record with owner
-    document = Document.objects.create(
-        title=uploaded_file.name,
-        original_filename=uploaded_file.name,
-        stored_filename=stored_name,
-        file_path=absolute_path,
-        file_size=uploaded_file.size,
-        file_hash=file_hash,
-        status='processing',
-        owner=request.user,
-    )
+    if duplicate:
+        # Re-uploading a stuck/error document retries its interrupted indexing.
+        previous_path = duplicate.file_path
+        duplicate.title = uploaded_file.name
+        duplicate.original_filename = uploaded_file.name
+        duplicate.stored_filename = stored_name
+        duplicate.file_path = absolute_path
+        duplicate.file_size = uploaded_file.size
+        duplicate.status = 'processing'
+        duplicate.total_pages = 0
+        duplicate.total_chunks = 0
+        duplicate.indexed_at = None
+        duplicate.error_message = ''
+        duplicate.save()
+        if previous_path and os.path.realpath(previous_path) != os.path.realpath(absolute_path):
+            try:
+                os.remove(previous_path)
+            except OSError:
+                logger.warning('Could not remove previous upload at %s', previous_path)
+        document = duplicate
+    else:
+        document = Document.objects.create(
+            title=uploaded_file.name,
+            original_filename=uploaded_file.name,
+            stored_filename=stored_name,
+            file_path=absolute_path,
+            file_size=uploaded_file.size,
+            file_hash=file_hash,
+            status='processing',
+            owner=request.user,
+        )
 
     vector_store = None
     try:
@@ -81,6 +101,7 @@ def document_upload(request):
         pdf_service = PDFService()
         pages = pdf_service.extract_pages(absolute_path)
         document.total_pages = len(pages)
+        document.save(update_fields=['total_pages'])
         pdf_metadata = pdf_service.extract_metadata(absolute_path)
         if isinstance(pdf_metadata, dict):
             document.author = (pdf_metadata.get('author') or '')[:255]
@@ -91,6 +112,7 @@ def document_upload(request):
             page_chunks = chunker.chunk_text(text, page_num)
             chunks.extend(page_chunks)
         document.total_chunks = len(chunks)
+        document.save(update_fields=['total_chunks'])
         if not chunks:
             raise ValueError('No readable text was found in the PDF.')
 
