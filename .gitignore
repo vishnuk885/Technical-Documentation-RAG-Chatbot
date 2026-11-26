@@ -221,3 +221,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project-specific runtime and editor files
+node_modules/
+.venv/
+.vs/
+.env.local
+*.pyo
+*.pyd
+*.sqlite3
+.vscode/
+.idea/
+frontend/dist/
+staticfiles/
+vector_store/
+media/uploads/
+*.bak
+*.tmp
+*.swp
+*.swo
+*.swn

@@ -1,0 +1,16 @@
+Django>=5.2,<5.3
+pymupdf
+sentence-transformers
+chromadb
+groq
+requests
+numpy==1.26.4
+scikit-learn
+python-dotenv
+django-cors-headers
+whitenoise
+gunicorn
+psycopg[binary]
+
+pytest
+pytest-django

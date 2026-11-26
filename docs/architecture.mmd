@@ -1,0 +1,20 @@
+```mermaid
+flowchart LR
+    Browser[Browser]
+    Vite[Vite + React :5174]
+    API[Django REST API :8001]
+    DB[(SQLite database)]
+    Files[Uploaded files]
+    Ingest[PDF extraction and chunking]
+    Embed[Sentence Transformer embeddings]
+    Chroma[(Chroma vector store)]
+    LLM[Groq or Ollama provider]
+
+    Browser --> Vite
+    Vite -->|/api proxy| API
+    API --> DB
+    API --> Files
+    Files --> Ingest --> Embed --> Chroma
+    API --> Chroma
+    API --> LLM
+```
