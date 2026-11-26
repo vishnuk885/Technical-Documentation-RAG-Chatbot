@@ -4,6 +4,7 @@ from typing import List, Dict
 
 import chromadb
 from chromadb.config import Settings
+from documents.models import DocumentChunk
 
 class VectorService:
     """Service wrapper around a persistent ChromaDB collection.
@@ -64,6 +65,34 @@ class VectorService:
         """Return top‑k most similar chunks.
         Result dict contains: id, document_id, page, chunk_index, text, distance.
         """
+        # The relational copy survives deploys and filesystem resets. Search it
+        # first so a missing local Chroma index never makes valid uploads vanish.
+        durable_chunks = DocumentChunk.objects.all()
+        if document_ids:
+            durable_chunks = durable_chunks.filter(document_id__in=document_ids)
+        query_vector = query_embedding.tolist() if hasattr(query_embedding, 'tolist') else list(query_embedding)
+        scored_hits = []
+        for chunk in durable_chunks.only('document_id', 'page', 'chunk_index', 'text', 'embedding').iterator(chunk_size=500):
+            vector = chunk.embedding
+            if not isinstance(vector, list) or len(vector) != len(query_vector) or not vector:
+                continue
+            try:
+                similarity = sum(float(left) * float(right) for left, right in zip(query_vector, vector))
+            except (TypeError, ValueError):
+                continue
+            scored_hits.append({
+                'id': f'doc{chunk.document_id}_p{chunk.page}_c{chunk.chunk_index}',
+                'document_id': chunk.document_id,
+                'page': chunk.page,
+                'chunk_index': chunk.chunk_index,
+                'text': chunk.text,
+                'distance': 1.0 - similarity,
+            })
+        if scored_hits:
+            return sorted(scored_hits, key=lambda hit: hit['distance'])[:top_k]
+
+        # Compatibility fallback for documents indexed before durable chunk
+        # storage was added, or for installations with a populated Chroma store.
         where = None
         if document_ids:
             if len(document_ids) == 1:
@@ -71,7 +100,7 @@ class VectorService:
             else:
                 where = {"document_id": {"$in": document_ids}}
         results = self._collection.query(
-            query_embeddings=[query_embedding.tolist() if hasattr(query_embedding, 'tolist') else query_embedding],
+            query_embeddings=[query_vector],
             n_results=top_k,
             include=['documents', 'metadatas', 'distances'],
             **({"where": where} if where is not None else {}),

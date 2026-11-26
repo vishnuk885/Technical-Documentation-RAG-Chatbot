@@ -5,7 +5,7 @@ from services.embedding_service import EmbeddingService
 from services.pdf_service import PDFService
 from services.vector_service import VectorService
 from services.llm.provider_manager import ProviderManager
-from documents.models import Document
+from documents.models import Document, DocumentChunk
 
 class RAGService:
     """Retrieval‑Augmented Generation service.
@@ -357,6 +357,52 @@ class RAGService:
         context = "\n\n".join(snippets)
         return context, citations
 
+    def _restore_chunks_from_available_pdfs(self) -> None:
+        """Rebuild the durable index for older uploads when their PDFs remain available."""
+        if not self.document_ids:
+            return
+        documents = Document.objects.filter(id__in=self.document_ids, status='ready')
+        if self.user is not None:
+            documents = documents.filter(owner=self.user)
+        for document in documents:
+            if DocumentChunk.objects.filter(document=document).exists():
+                continue
+            if not document.file_path or not os.path.isfile(document.file_path):
+                continue
+            try:
+                from services.chunking_service import ChunkingService
+
+                pages = PDFService().extract_pages(document.file_path)
+                chunker = ChunkingService()
+                chunks = [
+                    chunk
+                    for page_number, page_text in enumerate(pages, start=1)
+                    for chunk in chunker.chunk_text(page_text, page_number)
+                ]
+                if not chunks:
+                    continue
+                embeddings = self.embedding_service.embed_documents([chunk['text'] for chunk in chunks])
+                if len(embeddings) != len(chunks):
+                    continue
+                DocumentChunk.objects.bulk_create([
+                    DocumentChunk(
+                        document=document,
+                        page=chunk['page'],
+                        chunk_index=chunk['index'],
+                        text=chunk['text'],
+                        embedding=embedding.tolist() if hasattr(embedding, 'tolist') else list(embedding),
+                    )
+                    for chunk, embedding in zip(chunks, embeddings)
+                ], batch_size=200)
+                document.total_pages = len(pages)
+                document.total_chunks = len(chunks)
+                document.save(update_fields=['total_pages', 'total_chunks'])
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception(
+                    'Could not restore durable chunks for document %s', document.id
+                )
+
     def answer_query(
         self,
         question: str,
@@ -392,6 +438,7 @@ class RAGService:
                 **fact_answer,
                 'citations': fact_answer.get('citations', [])[:3],
             }
+        self._restore_chunks_from_available_pdfs()
         # 1. Embed query
         try:
             search_question = question
@@ -427,6 +474,29 @@ class RAGService:
         except Exception as exc:
             return {'success': False, 'error': f'Vector search failed: {exc}'}
         if not hits:
+            if self.document_ids:
+                selected_documents = Document.objects.filter(
+                    id__in=self.document_ids,
+                    status='ready',
+                )
+                if self.user is not None:
+                    selected_documents = selected_documents.filter(owner=self.user)
+                missing_indexes = [
+                    document.title
+                    for document in selected_documents
+                    if not DocumentChunk.objects.filter(document=document).exists()
+                ]
+                if missing_indexes:
+                    titles = ', '.join(missing_indexes[:3])
+                    return {
+                        'success': True,
+                        'answer': (
+                            f'{titles} is listed in your library, but its searchable text is missing. '
+                            'Please upload the PDF again so I can index its contents.'
+                        ),
+                        'provider': 'document index',
+                        'citations': [],
+                    }
             return {'success': True, 'answer': 'No relevant information found in the uploaded documents.', 'provider': 'none', 'citations': []}
         # 3. Optional similarity threshold filtering
         if self.similarity_threshold is not None:

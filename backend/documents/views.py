@@ -10,7 +10,7 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Document
+from .models import Document, DocumentChunk
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_SIZE = int(os.getenv('MAX_UPLOAD_SIZE', str(20 * 1024 * 1024)))
@@ -71,6 +71,7 @@ def document_upload(request):
         duplicate.indexed_at = None
         duplicate.error_message = ''
         duplicate.save()
+        duplicate.chunks.all().delete()
         if previous_path and os.path.realpath(previous_path) != os.path.realpath(absolute_path):
             try:
                 os.remove(previous_path)
@@ -127,6 +128,20 @@ def document_upload(request):
         if len(embeddings) != len(chunks):
             raise RuntimeError('Embedding model returned an unexpected number of vectors.')
 
+        # Keep searchable text and embeddings in the durable application
+        # database. Chroma remains a local acceleration/index layer, but its
+        # filesystem may be reset by a hosted redeploy or instance restart.
+        DocumentChunk.objects.bulk_create([
+            DocumentChunk(
+                document=document,
+                page=chunk['page'],
+                chunk_index=chunk['index'],
+                text=chunk['text'],
+                embedding=embedding.tolist() if hasattr(embedding, 'tolist') else list(embedding),
+            )
+            for chunk, embedding in zip(chunks, embeddings)
+        ], batch_size=200)
+
         vectors = []
         for chunk, embedding in zip(chunks, embeddings):
             vectors.append({
@@ -147,6 +162,7 @@ def document_upload(request):
         document.status = 'error'
         document.error_message = str(e)
         document.save()
+        document.chunks.all().delete()
         # Cleanup file and any partially added vectors
         if vector_store is not None:
             try:

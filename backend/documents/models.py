@@ -35,3 +35,25 @@ class Document(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class DocumentChunk(models.Model):
+    """Durable searchable text for a document page/chunk."""
+
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name='chunks')
+    page = models.PositiveIntegerField()
+    chunk_index = models.PositiveIntegerField()
+    text = models.TextField()
+    embedding = models.JSONField(default=list)
+
+    class Meta:
+        ordering = ('document_id', 'page', 'chunk_index')
+        constraints = [
+            models.UniqueConstraint(
+                fields=('document', 'page', 'chunk_index'),
+                name='unique_document_page_chunk',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.document_id}:p{self.page}:c{self.chunk_index}'
