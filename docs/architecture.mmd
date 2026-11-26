@@ -3,18 +3,23 @@ flowchart LR
     Browser[Browser]
     Vite[Vite + React :5174]
     API[Django REST API :8001]
-    DB[(SQLite database)]
-    Files[Uploaded files]
-    Ingest[PDF extraction and chunking]
-    Embed[Sentence Transformer embeddings]
-    Chroma[(Chroma vector store)]
+    DB[(SQLite locally / PostgreSQL when configured)]
+    Files[Uploaded PDF files]
+    Extract[PyMuPDF page text extraction]
+    Chunk[700-word chunks / 120-word overlap]
+    Embed[Sentence Transformers locally / feature hashing on Render]
+    Chunks[(DocumentChunk text + vectors in database)]
+    Chroma[(ChromaDB local index / fallback)]
     LLM[Groq or Ollama provider]
 
     Browser --> Vite
     Vite -->|/api proxy| API
     API --> DB
     API --> Files
-    Files --> Ingest --> Embed --> Chroma
-    API --> Chroma
-    API --> LLM
+    Files --> Extract --> Chunk --> Embed
+    Embed --> Chunks
+    Embed --> Chroma
+    API -->|question embedding and ranked retrieval| Chunks
+    API -. if no durable chunks / legacy index .-> Chroma
+    API -->|selected excerpts + question| LLM
 ```

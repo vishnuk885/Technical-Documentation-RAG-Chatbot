@@ -7,10 +7,11 @@ Technical-documentation RAG chatbot with a Django API and React frontend.
 - `backend/` — Django API, authentication, chat, and document endpoints.
 - `frontend/` — React, TypeScript, and Vite web app.
 - `docs/` — architecture and project documentation.
+- `docs/PROJECT_VIVA_PREPARATION.md` — project overview, technical flow, storage, setup, limitations, demo checklist, and viva questions.
 - `samples/` — sample documents for demos.
 - `tests/` — backend tests.
-- `media/uploads/` — uploaded user documents; keep this data.
-- `vector_store/` — generated document embeddings; keep this data.
+- `media/uploads/` — original uploaded PDFs in local development; configure persistent/object storage for hosted retention.
+- `vector_store/` — local ChromaDB index; durable searchable chunk text and embeddings are stored in the database.
 - `.venv/` — local Python environment.
 - `START_PROJECT.bat` — Windows launcher and editor menu.
 
