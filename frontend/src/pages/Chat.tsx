@@ -314,14 +314,26 @@ export const Chat: React.FC = () => {
           {providerMode === 'manual' && (
             <>
               <select
-                value={provider}
+                value={
+                  providerStatus?.providers?.[provider]?.available
+                    ? provider
+                    : providerStatus?.providers?.groq?.available
+                      ? 'groq'
+                      : providerStatus?.providers?.ollama?.available
+                        ? 'ollama'
+                        : ''
+                }
                 onChange={(event) => {
                   setProvider(event.target.value as typeof provider);
                   setModel('');
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
                 aria-label="AI provider"
+                disabled={Boolean(providerStatus) && !providerStatus?.providers?.groq?.available && !providerStatus?.providers?.ollama?.available}
               >
+                {providerStatus && !providerStatus?.providers?.groq?.available && !providerStatus?.providers?.ollama?.available && (
+                  <option value="">No provider configured</option>
+                )}
                 {providerStatus?.providers?.groq?.available && <option value="groq">Groq</option>}
                 {providerStatus?.providers?.ollama?.available && <option value="ollama">Ollama</option>}
               </select>
@@ -338,7 +350,17 @@ export const Chat: React.FC = () => {
                   ))}
                 </select>
               )}
+              {providerStatus && !providerStatus?.providers?.groq?.available && !providerStatus?.providers?.ollama?.available && (
+                <p className="max-w-64 text-xs text-amber-700" role="status">
+                  Add GROQ_API_KEY in Render backend Environment to enable answers, or configure a reachable Ollama server.
+                </p>
+              )}
             </>
+          )}
+          {providerMode === 'automatic' && providerStatus && !providerStatus?.providers?.groq?.available && !providerStatus?.providers?.ollama?.available && (
+            <p className="max-w-64 text-xs text-amber-700" role="status">
+              No AI provider is available. Add GROQ_API_KEY in Render backend Environment to enable answers.
+            </p>
           )}
         </div>
         {/* Chat Messages Scrollable Window */}
